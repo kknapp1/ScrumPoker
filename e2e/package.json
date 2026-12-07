@@ -9,7 +9,7 @@
     "test:ui": "playwright test"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.1",
+    "@playwright/test": "^1.65.2",
     "ws": "^8.23.1"
   }
 }
