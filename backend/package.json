@@ -14,7 +14,7 @@
     "@aws-sdk/client-apigatewaymanagementapi": "^3.1194.0"
   },
   "devDependencies": {
-    "@types/aws-lambda": "^8.10.165",
+    "@types/aws-lambda": "^8.10.166",
     "eslint": "^8.57.0"
   }
 }
