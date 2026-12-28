@@ -91,8 +91,10 @@ jobs:
           rm full.log
 
       # Claude runs its commands in a sandbox, which needs these two packages.
-      # Ubuntu 24.04 and later also block unprivileged sandboxes by default.
-      - name: Install sandbox tools
+      # Ubuntu's AppArmor defaults block unprivileged sandboxes, and the bwrap
+      # profile it ships blocks the nested one Claude Code uses. Both are lifted
+      # on this throwaway runner only. The last line fails early if that breaks.
+      - name: Set up the command sandbox
         if: steps.existing.outputs.status == ''
         run: |
           sudo apt-get update -qq
@@ -100,7 +102,11 @@ jobs:
           if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
-          bwrap --ro-bind / / --unshare-all true
+          if [ -f /etc/apparmor.d/bwrap-userns-restrict ]; then
+            sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
+          fi
+          bwrap --ro-bind / / --dev /dev --proc /proc --unshare-user --unshare-pid \
+            unshare --user --map-root-user true
 
       - name: Run Claude
         id: claude
