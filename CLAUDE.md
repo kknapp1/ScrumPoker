@@ -114,6 +114,14 @@ WebSocket URL doesn't exist until Terraform creates it. This build/release
 split is intentional (the artifact that gets deployed is the exact one that
 was built, not a re-build).
 
+**Merges made with `GITHUB_TOKEN` do not fire `on: push` workflows.** That
+includes `dependabot-auto-merge.yml`: its merges reach `main` but do not run
+`deploy-sandbox.yml` or `release.yml`. `security-autofix.yml` avoids this by
+starting the deploy explicitly.
+
+`security-autofix.yml` has Claude repair a failed Security Scan. See
+`docs/AGENT_REPAIR.md` for the design, setup, and how to reuse it.
+
 ## Frontend theming
 
 Visual theme is selected at **build time**, not a runtime UI toggle.

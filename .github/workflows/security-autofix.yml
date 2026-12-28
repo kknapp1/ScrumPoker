@@ -1,0 +1,163 @@
+name: Security autofix
+
+# When the weekly Security Scan fails on main, have Claude fix it, test the
+# fix, merge it if it is low risk, and tell the owner. See docs/AGENT_REPAIR.md.
+#
+# To practice on an old failure:
+#   gh workflow run security-autofix.yml -f run-id=<failed run id>
+
+on:
+  workflow_run:
+    workflows: [Security Scan]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run-id:
+        description: ID of a failed Security Scan run
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: security-autofix
+
+jobs:
+  repair:
+    name: Repair
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'failure' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: read
+    uses: ./.github/workflows/agent-repair.yml
+    with:
+      name: security-scan
+      run-id: ${{ inputs.run-id || github.event.workflow_run.id }}
+      instructions: |
+        The pipeline is .github/workflows/security-scan.yml: npm audit in ., frontend,
+        backend and e2e, plus tfsec on terraform/. For npm findings prefer the lowest
+        patched version, and take a major version only when no patched release exists
+        on the current major. Check the breaking changes against how this code uses
+        the package. Keep the package in the dependency group it is in now.
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+  # PRs opened with GITHUB_TOKEN do not start their own checks, so call them.
+  tests:
+    name: Tests
+    needs: repair
+    if: needs.repair.outputs.status == 'pr-opened'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/pr-validation.yml
+    with:
+      ref: ${{ needs.repair.outputs.sha }}
+
+  rescan:
+    name: Re-run the scan
+    needs: repair
+    if: needs.repair.outputs.status == 'pr-opened'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/security-scan.yml
+    with:
+      ref: ${{ needs.repair.outputs.sha }}
+
+  merge:
+    name: Merge and deploy
+    needs: [repair, tests, rescan]
+    # Set the repository variable AUTOFIX_MERGE_ALL to "true" to merge every fix
+    # that passes, including major version upgrades.
+    if: >-
+      !cancelled() &&
+      needs.repair.outputs.status == 'pr-opened' &&
+      needs.tests.result == 'success' &&
+      needs.rescan.result == 'success' &&
+      (needs.repair.outputs.hold-reasons == '' || vars.AUTOFIX_MERGE_ALL == 'true')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - name: Merge exactly the commit that was tested
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.repair.outputs.pr }}
+          SHA: ${{ needs.repair.outputs.sha }}
+        run: gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --squash --delete-branch --match-head-commit "$SHA"
+
+      # A merge made with GITHUB_TOKEN does not fire deploy-sandbox's push
+      # trigger, so the fix would never go live without this.
+      - name: Deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run deploy-sandbox.yml --repo "$GITHUB_REPOSITORY" --ref main
+
+  alert:
+    name: Alert the owner
+    needs: [repair, tests, rescan, merge]
+    if: always() && needs.repair.result != 'skipped' && needs.repair.outputs.status != 'already-open'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      OWNER: ${{ github.repository_owner }}
+      THIS_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Report on the PR
+        if: needs.repair.outputs.status == 'pr-opened'
+        env:
+          PR: ${{ needs.repair.outputs.pr }}
+          TESTS: ${{ needs.tests.result }}
+          RESCAN: ${{ needs.rescan.result }}
+          MERGE: ${{ needs.merge.result }}
+          REASONS: ${{ needs.repair.outputs.hold-reasons }}
+        run: |
+          {
+            if [ "$MERGE" = success ]; then
+              echo "@$OWNER this fix passed every check. It is merged and a sandbox deploy has started."
+            elif [ "$TESTS" != success ] || [ "$RESCAN" != success ]; then
+              echo "@$OWNER this fix did not pass (tests: $TESTS, security scan: $RESCAN), so it was not merged."
+            elif [ "$MERGE" = skipped ]; then
+              echo "@$OWNER this fix passed every check and needs your review before it merges:"
+              echo
+              echo '```'
+              echo "$REASONS"
+              echo '```'
+            else
+              echo "@$OWNER this fix passed every check, but the merge or deploy step failed."
+            fi
+            echo
+            echo "[Repair run]($THIS_RUN)"
+          } > body.md
+          gh pr comment "$PR" --body-file body.md
+          gh pr edit "$PR" --add-assignee "$OWNER"
+
+      - name: Open an issue when there is no PR
+        if: needs.repair.outputs.status != 'pr-opened'
+        env:
+          TITLE: Security autofix needs a person
+          REPORT: ${{ needs.repair.outputs.report }}
+        run: |
+          {
+            echo "@$OWNER the Security Scan failed and the agent did not produce a fix. [Repair run]($THIS_RUN)"
+            echo
+            jq -r '"**Root cause:** \(.root_cause)\n\n**Notes:** \(.summary)"' <<< "${REPORT:-null}" 2>/dev/null \
+              | sed 's/@/@\xe2\x80\x8b/g' || true
+          } > body.md
+          existing=$(gh issue list --state open --limit 200 --json number,title \
+            --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty")
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file body.md
+          else
+            gh issue create --title "$TITLE" --assignee "$OWNER" --body-file body.md
+          fi
