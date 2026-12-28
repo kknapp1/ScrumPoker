@@ -4,6 +4,13 @@ on:
   schedule:
     - cron: '0 6 * * 1' # weekly, Monday 06:00 UTC
   workflow_dispatch:
+  # Lets security-autofix.yml re-run this scan on an agent-written fix.
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to scan (defaults to the triggering ref)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -18,6 +25,8 @@ jobs:
         dir: [., frontend, backend, e2e]
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - uses: actions/setup-node@v4
         with:
@@ -36,6 +45,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Install tfsec
         run: |

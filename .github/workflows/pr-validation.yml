@@ -3,6 +3,13 @@ name: PR Validation
 on:
   pull_request:
     branches: [main]
+  # Lets security-autofix.yml run these same checks on an agent-written fix.
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to validate (defaults to the triggering ref)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -17,7 +24,8 @@ jobs:
     # block/fail Dependabot PRs on it. Real regressions from the bump
     # (lint/test/build failures) still fail via the other jobs below,
     # which run unconditionally for every PR including Dependabot's.
-    if: github.actor != 'dependabot[bot]'
+    # It also only makes sense for a PR event, not when called for one commit.
+    if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,6 +38,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - uses: actions/setup-node@v4
         with:
@@ -61,6 +71,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - uses: actions/setup-node@v4
         with:
@@ -85,6 +97,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - uses: hashicorp/setup-terraform@v3
         with:
@@ -109,3 +123,18 @@ jobs:
         run: |
           terraform init -backend=false
           terraform validate
+
+  automation-scripts:
+    name: Automation script tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Unit tests
+        run: node --test .github/scripts/classify-fix.test.mjs
