@@ -72,8 +72,9 @@ Copy `security-autofix.yml` and change four things:
 4. The merge rule. Start with PRs only (delete the `merge` job) and add merging
    once you trust the results.
 
-Claude can only run `npm` commands today. For another toolchain, extend
-`--allowedTools` in `agent-repair.yml`.
+Claude's commands run in a sandbox that can only reach the npm registry. For
+another toolchain, extend `--allowedTools` and `allowedDomains` in
+`agent-repair.yml`.
 
 ## Taking this to an organization
 
