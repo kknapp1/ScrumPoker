@@ -146,6 +146,10 @@ jobs:
                you changed. Tool suggestions in the log can be wrong, so trust only
                the re-run.
 
+            Leave everything unrelated to the failure as it was, including other
+            packages in a lockfile. Before you report, compare the summary with
+            the files you changed: versions must match, and list anything extra.
+
             Never make a check pass by weakening it: do not edit .github/, change
             thresholds, skip tests, or add ignore rules. If you cannot find a real
             fix, leave the files alone and report fixed as false with the reason.
